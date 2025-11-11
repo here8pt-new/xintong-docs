@@ -1,0 +1,105 @@
+// xintong.proto
+// Xintong (信通) 协议 v0.2 (M3)
+
+syntax = "proto3";
+
+// 导入 Any，以便 payload 可以是任意类型 (虽然我们更常用 bytes)
+import "google/protobuf/any.proto";
+
+// X-ACP 消息的顶层信封 [cite: 273, 274, 275]
+message XintongMessage {
+
+  // 消息元数据 [cite: 276]
+  message Metadata {
+    string message_id = 1;     // 唯一消息ID [cite: 278]
+    string correlation_id = 2; // 用于关联请求和响应 [cite: 279]
+    string source_agent_id = 3;  // "from" [cite: 280]
+    string target_agent_id = 4;  // "to" [cite: 281]
+    int64 timestamp_ms = 5;    // 消息发送时间 [cite: 282]
+    int32 ttl_seconds = 6;     // 存活时间 [cite: 283]
+    map<string, string> headers = 7; // 自定义头 (如 Auth, Version) [cite: 284]
+  }
+
+  Metadata metadata = 1; [cite: 286]
+
+  // 消息体 (核心功能实现) [cite: 287]
+  oneof payload {
+    Request request = 2; [cite: 290]
+    Response response = 3; [cite: 292]
+    StreamPacket stream_packet = 4; [cite: 294]
+    TaskOperation task_op = 5; [cite: 296]
+    ControlMessage control = 6; [cite: 298]
+  }
+}
+
+// 1. 请求 (Request) [cite: 301]
+message Request {
+  string service_name = 1;  // 要调用的服务/能力 (e.g., "math") [cite: 303]
+  string method_name = 2;   // 要调用的方法 (e.g., "add") [cite: 304]
+  bytes payload = 3;        // 序列化后的参数 (e.g., JSON 字符串的 bytes) [cite: 305]
+}
+
+// 2. 响应 (Response) [cite: 307]
+message Response {
+  int32 status_code = 1;      // 200, 404, 500 [cite: 310]
+  bytes payload = 2;          // 序列化后的返回值 [cite: 311]
+  string error_message = 3;   // 错误信息 [cite: 312]
+}
+
+// 3. 流式传输 (Stream) [cite: 314, 364]
+message StreamPacket {
+  enum StreamControl {
+    START = 0;  // 流开始 [cite: 317]
+    DATA = 1;   // 数据包 [cite: 318]
+    END = 2;    // 流结束 [cite: 319]
+    ERROR = 3;  // 流出错 [cite: 320]
+  }
+  StreamControl control = 1; [cite: 322]
+  bytes data = 2; // 流数据 (e.g., LLM token chunk) [cite: 323]
+}
+
+// 4. 异步操作 (Task) [cite: 325, 365]
+message TaskOperation {
+  enum TaskAction {
+    SUBMIT = 0;   // 提交新任务 [cite: 329]
+    STATUS = 1;   // 查询任务状态 [cite: 330]
+    CANCEL = 2;   // 取消任务 [cite: 331]
+    RESULT = 3;   // 任务结果 (由 worker agent 发回) [cite: 332]
+  }
+  TaskAction action = 1; [cite: 334]
+  string task_id = 2; [cite: 335]
+  Request task_request = 3; // 任务的具体内容 (复用 Request) [cite: 336]
+  bytes task_result = 4; [cite: 337]
+  string status_info = 5;   // (e.g., "running", "completed") [cite: 338]
+}
+
+// 5. 控制消息 (Control) [cite: 340, 366]
+message ControlMessage {
+
+  // 对应我们 M2 的 JSON "register" [cite: 341, 342]
+  message Register {
+    string agent_id = 1; [cite: 343]
+    repeated string capabilities = 2; // Agent 声明其能力 [cite: 344]
+    string sdk_version = 3; [cite: 345]
+    // 协议协商
+    enum Encoding {
+      JSON = 0;
+      PROTOBUF = 1;
+    }
+    Encoding encoding = 4; // 客户端声明它想使用哪种编码
+  }
+
+  // 对应我们 M2 的 JSON "register_ack"
+  message RegisterAck {
+    string status = 1; // "success" or "error"
+    string message = 2;
+    // 服务器确认它将使用哪种编码
+    Register.Encoding selected_encoding = 3;
+  }
+
+  // (未来可以添加 Discover, Ping, Pong 等) [cite: 348, 358, 359]
+  oneof control_payload {
+    Register register = 1; [cite: 355]
+    RegisterAck register_ack = 2;
+  }
+}
